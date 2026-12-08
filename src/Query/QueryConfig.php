@@ -359,8 +359,29 @@ class QueryConfig
 
         $this->locked = true;
 
+        $names = array_map(
+            static fn (QueryFilter $filter): string => $filter->getName(),
+            $this->filters,
+        );
+
         foreach ($this->filters as $filter) {
             $filter->lock();
+
+            if (! $filter instanceof Scope) {
+                continue;
+            }
+
+            foreach ($filter->getDefaultUnless() as $unless) {
+                if (! \in_array($unless, $names, true)) {
+                    throw new RuntimeException(
+                        \sprintf(
+                            'Scope `%s` default depends on `%s`, which is not a registered filter.',
+                            $filter->getName(),
+                            $unless,
+                        ),
+                    );
+                }
+            }
         }
     }
 

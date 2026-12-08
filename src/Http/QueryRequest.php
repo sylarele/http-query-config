@@ -6,6 +6,7 @@ namespace Sylarele\HttpQueryConfig\Http;
 
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rules\Enum;
 use Illuminate\Validation\Rules\In;
 use RuntimeException;
@@ -149,16 +150,12 @@ abstract class QueryRequest extends FormRequest
 
     /**
      * Parses a given filter value depending on its type.
-     * @param array<scalar>|float|int|string|null $value
+     * @param array<scalar>|float|int|string $value
      */
     protected function parseFilterValue(
         Filter $filter,
-        null|array|float|int|string $value
+        array|float|int|string $value
     ): mixed {
-        if ($value === null) {
-            return $filter->getDefault();
-        }
-
         /** @var string $timezone */
         $timezone = config('app.timezone');
 
@@ -181,26 +178,54 @@ abstract class QueryRequest extends FormRequest
         /** @var array<scalar>|float|int|string|null $value */
         $value = $this->input($name.'.value');
 
-        $mode = FilterMode::tryFrom($this->string($name.'.mode')->value())
-            ?? $filter->getType()->getDefaultMode();
+        $mode = FilterMode::tryFrom($this->string($name.'.mode')->value());
+        $not = $this->boolean($name.'.not');
 
-        $value = $this->parseFilterValue($filter, $value);
-
+        // Not sent or sent without value: the default value applies, it cannot be bypassed
         if ($value === null) {
+            $this->applyDefaultFilterToQuery($filter, $instance, $mode, $not);
+
             return;
         }
 
         $instance->filter(
             filter: $filter,
-            mode: $mode,
-            value: $value,
-            not: $this->boolean($name.'.not'),
+            mode: $mode ?? $filter->getType()->getDefaultMode(),
+            value: $this->parseFilterValue($filter, $value),
+            not: $not,
+        );
+    }
+
+    /**
+     * Applies the filter default value, when the filter is not sent or sent without value.
+     * The mode and the negation sent with the request still apply to the default value.
+     */
+    protected function applyDefaultFilterToQuery(
+        Filter $filter,
+        Query $instance,
+        ?FilterMode $mode = null,
+        bool $not = false,
+    ): void {
+        $default = $filter->getDefault();
+
+        if ($default === null) {
+            return;
+        }
+
+        $instance->filter(
+            filter: $filter,
+            mode: $mode ?? $filter->getDefaultMode() ?? $filter->getType()->getDefaultMode(),
+            value: $default,
+            not: $not,
         );
     }
 
     protected function applyScopeToQuery(Scope $scope, Query $instance): void
     {
+        // Not sent or sent empty: the default applies, it cannot be bypassed
         if (! $this->filled($scope->getName())) {
+            $this->applyDefaultScopeToQuery($scope, $instance);
+
             return;
         }
 
@@ -213,6 +238,45 @@ abstract class QueryRequest extends FormRequest
                 $argument->set($value);
             }
         }
+    }
+
+    /**
+     * Applies the scope with its default arguments, when it has a default
+     * and none of the filters preventing it was sent.
+     */
+    protected function applyDefaultScopeToQuery(Scope $scope, Query $instance): void
+    {
+        if (! $scope->hasDefault()) {
+            return;
+        }
+
+        foreach ($scope->getDefaultUnless() as $unless) {
+            if ($this->isSent($unless)) {
+                return;
+            }
+        }
+
+        $scopeValue = $instance->scope($scope);
+
+        foreach ($scope->getDefaultArguments() as $name => $value) {
+            $scopeValue->setArgument($name, $value);
+        }
+    }
+
+    /**
+     * Whether a filter or scope is applied from the request: a filter sent with a value,
+     * or a scope sent filled. Sent empty, it is considered as not sent.
+     */
+    protected function isSent(string $name): bool
+    {
+        $filter = Arr::first(
+            $this->config->getFilters(),
+            static fn (QueryFilter $filter): bool => $filter->getName() === $name,
+        );
+
+        return $filter instanceof Filter
+            ? $this->input($name.'.value') !== null
+            : $this->filled($name);
     }
 
     protected function applyPagination(Query $instance): void

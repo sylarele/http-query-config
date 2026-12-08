@@ -10,8 +10,10 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 use Override;
+use RuntimeException;
 use Stringable;
 use Sylarele\HttpQueryConfig\Contracts\QueryFilter;
+use Sylarele\HttpQueryConfig\Enums\FilterMode;
 use Sylarele\HttpQueryConfig\Enums\FilterType;
 
 /**
@@ -32,6 +34,9 @@ class Filter implements QueryFilter
 
     /** @var mixed the default value for the filter */
     protected mixed $default = null;
+
+    /** @var FilterMode|null the mode used with the default value, the type's default mode when null */
+    protected ?FilterMode $defaultMode = null;
 
     /** @var bool whether the filter is a dummy filter (does not affect the query) */
     protected bool $dummy = false;
@@ -72,11 +77,19 @@ class Filter implements QueryFilter
     }
 
     /**
-     * Sets the default value for the filter.
+     * Sets the default value for the filter, applied when the filter is not sent or sent
+     * without value: it cannot be bypassed, only replaced by another value.
+     * The mode and the negation sent with the request still apply to it.
+     * Ignored when the filter becomes a scope afterwards (`scope()`, `scopeClosure()`):
+     * a scope default is set with `->scope()->default()`.
+     *
+     * @param mixed $value the value, already parsed (e.g. `true` for a boolean filter)
+     * @param FilterMode|null $mode the mode used with the default value, the type's default mode when null
      */
-    public function default(mixed $value): static
+    public function default(mixed $value, ?FilterMode $mode = null): static
     {
         $this->default = $value;
+        $this->defaultMode = $mode;
 
         return $this;
     }
@@ -165,6 +178,14 @@ class Filter implements QueryFilter
     }
 
     /**
+     * @return FilterMode|null the mode used with the default value
+     */
+    public function getDefaultMode(): ?FilterMode
+    {
+        return $this->defaultMode;
+    }
+
+    /**
      * @return bool whether the filter is a dummy filter
      */
     public function isDummy(): bool
@@ -185,9 +206,23 @@ class Filter implements QueryFilter
         ];
     }
 
+    /**
+     * Locks the filter.
+     * The default mode is checked here, as the type may be set after the default value.
+     */
     #[Override]
     public function lock(): void
     {
-        // nothing
+        if ($this->defaultMode instanceof FilterMode
+            && ! \in_array($this->defaultMode, $this->type->getModes(), true)) {
+            throw new RuntimeException(
+                \sprintf(
+                    'Default mode `%s` is not allowed for filter `%s` of type `%s`.',
+                    $this->defaultMode->value,
+                    $this->name,
+                    $this->type->name,
+                ),
+            );
+        }
     }
 }
