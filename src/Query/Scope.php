@@ -13,6 +13,7 @@ use ReflectionFunction;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionParameter;
+use RuntimeException;
 use Sylarele\HttpQueryConfig\Contracts\QueryFilter;
 use Sylarele\HttpQueryConfig\Exceptions\InvalidScopeArgumentTypeException;
 use Sylarele\HttpQueryConfig\Exceptions\ScopeParameterNotFoundException;
@@ -29,6 +30,12 @@ class Scope implements QueryFilter
 {
     /** @var array<int,ScopeArgument> */
     protected array $arguments = [];
+
+    /** @var array<string,mixed>|null the arguments applied when the scope is not sent or sent empty, null when no default */
+    protected ?array $defaultArguments = null;
+
+    /** @var array<int,string> the filters/scopes which, when sent, prevent the default from being applied */
+    protected array $defaultUnless = [];
 
     /**
      * @param TModel $model the model linked to the query
@@ -63,6 +70,47 @@ class Scope implements QueryFilter
     }
 
     /**
+     * Applies the scope by default when it is not sent or sent empty: it cannot be bypassed,
+     * only replaced by other arguments.
+     *
+     * @param array<string,mixed> $arguments the argument values, as the front would send them
+     *                                       (they go through the argument transformers)
+     * @param array<int,string> $unless filters or scopes which, when sent with a value, prevent
+     *                                  the default from being applied (e.g. mutually exclusive scopes)
+     */
+    public function default(array $arguments = [], array $unless = []): static
+    {
+        $this->defaultArguments = $arguments;
+        $this->defaultUnless = array_values($unless);
+
+        return $this;
+    }
+
+    /**
+     * @return bool whether the scope is applied by default when not sent
+     */
+    public function hasDefault(): bool
+    {
+        return $this->defaultArguments !== null;
+    }
+
+    /**
+     * @return array<string,mixed> the argument values applied by default
+     */
+    public function getDefaultArguments(): array
+    {
+        return $this->defaultArguments ?? [];
+    }
+
+    /**
+     * @return array<int,string> the filters/scopes preventing the default from being applied
+     */
+    public function getDefaultUnless(): array
+    {
+        return $this->defaultUnless;
+    }
+
+    /**
      * @return string the name of the scope on the query
      */
     #[Override]
@@ -94,6 +142,23 @@ class Scope implements QueryFilter
     #[Override]
     public function lock(): void
     {
+        $argumentNames = array_map(
+            static fn (ScopeArgument $argument): string => $argument->getName(),
+            $this->arguments,
+        );
+
+        foreach (array_keys($this->getDefaultArguments()) as $name) {
+            if (! \in_array($name, $argumentNames, true)) {
+                throw new RuntimeException(
+                    \sprintf(
+                        'Default argument `%s` is not registered on scope `%s`.',
+                        $name,
+                        $this->name,
+                    ),
+                );
+            }
+        }
+
         if ($this->arguments === []) {
             return;
         }

@@ -26,6 +26,16 @@ final class FooBuilder extends Builder
             );
     }
 
+    public function active(): self
+    {
+        return $this->where('state', '=', FooState::Active);
+    }
+
+    public function inactive(): self
+    {
+        return $this->where('state', '=', FooState::Inactive);
+    }
+
     public function whereStateDefault(FooState $state = FooState::Active): self
     {
         return $this->where('state', '=', $state);

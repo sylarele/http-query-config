@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sylarele\HttpQueryConfig\Query;
 
+use Sylarele\HttpQueryConfig\Enums\FilterMode;
 use Sylarele\HttpQueryConfig\Enums\FilterType;
 
 /**
@@ -49,11 +50,13 @@ class HigherOrderFilterProxy
 
     /**
      * Sets the default value for the filter.
+     * Ignored when the filters become scopes afterwards (`scope()`):
+     * a scope default is set with `->scope()->default()`.
      */
-    public function default(mixed $value): static
+    public function default(mixed $value, ?FilterMode $mode = null): static
     {
         $this->filters = array_map(
-            static fn (Filter $filter): Filter => $filter->default($value),
+            static fn (Filter $filter): Filter => $filter->default($value, $mode),
             $this->filters,
         );
 
